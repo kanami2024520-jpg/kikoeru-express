@@ -42,7 +42,7 @@ function makeRng(seed: number): () => number {
   };
 }
 
-function shuffleIds(ids: number[], seed: number | string): number[] {
+function shuffleIds(ids: number[], seed: unknown): number[] {
   const result = ids.slice();
   const rng = makeRng(hashSeed(String(seed)));
   for (let i = result.length - 1; i > 0; i--) {
@@ -67,7 +67,7 @@ function pruneCache(now: number): void {
 
 export interface RandomPageIdsOptions {
   baseQuery: () => Knex.QueryBuilder;
-  seed: number | string;
+  seed: unknown;
   offset: number;
   limit: number;
   scope: string;
