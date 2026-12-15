@@ -19,6 +19,7 @@ import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
 import { resolveWork, requireLocalRoot } from '../filesystem/backend/registry';
 import { getTrackRows } from '../database/trackStore';
 import { workCacheDir } from '../filesystem/audioCache';
+import { resolveLocalWorkCover } from '../filesystem/localCover';
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -28,18 +29,51 @@ router.get('/cover/:id',
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
     const work_id = parseInt(req.params.id || "0");
-    const type = req.query.type || 'main'; // 'main', 'sam', '240x240', '360x360'
-    const coverPath = getCoverPath(work_id, type);
-    res.sendFile(coverPath, (err) => {
-      if (err) {
-        res.sendFile(path.join(__dirname, '../static/no-image.jpg'), (err2) => {
-          if (err2) {
-            next(err2);
-          }
-        });
-      }
-    });
-});
+    const type = String(req.query.type || 'main'); // 'main', 'sam', '240x240', '360x360'
+    const sendNoImage = () => {
+      res.sendFile(path.join(__dirname, '../static/no-image.jpg'), (err2) => {
+        if (err2) next(err2);
+      });
+    };
+    const sendCoverWithFallback = (filePath: string, fallback: () => void) => {
+      res.sendFile(filePath, (err) => {
+        if (!err) return;
+        if (res.headersSent) return;
+        fallback();
+      });
+    };
+    const sendLegacyCover = () => {
+      const coverPath = getCoverPath(work_id, type);
+      res.sendFile(coverPath, (err) => {
+        if (!err) return;
+        if (res.headersSent) return;
+        sendNoImage();
+      });
+    };
+
+    if (type !== 'main') {
+      sendLegacyCover();
+      return;
+    }
+
+    const customOrigin = getCoverPath(work_id, type, false);
+    const usingCover = getCoverPath(work_id, type, true);
+    // 用户手动设置过封面时，_origin 存在，应优先使用手动封面而不是本地原图。
+    if (fs.existsSync(customOrigin) && fs.existsSync(usingCover)) {
+      sendLegacyCover();
+      return;
+    }
+
+    resolveLocalWorkCover(work_id)
+      .then((localPath) => {
+        if (localPath == null) {
+          sendLegacyCover();
+          return;
+        }
+        sendCoverWithFallback(localPath, sendLegacyCover);
+      })
+      .catch(() => sendLegacyCover());
+  });
 
 // GET work metadata
 router.get('/work/:id',

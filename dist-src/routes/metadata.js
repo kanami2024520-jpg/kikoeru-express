@@ -20,22 +20,57 @@ const idConverter_1 = require("../filesystem/idConverter");
 const registry_1 = require("../filesystem/backend/registry");
 const trackStore_1 = require("../database/trackStore");
 const audioCache_1 = require("../filesystem/audioCache");
+const localCover_1 = require("../filesystem/localCover");
 const PAGE_SIZE = config_1.config.pageSize || 12;
 router.get('/cover/:id', (0, express_validator_1.param)('id').isInt(), (req, res, next) => {
     if (!(0, validate_1.isValidRequest)(req, res))
         return;
     const work_id = parseInt(req.params.id || "0");
-    const type = req.query.type || 'main';
-    const coverPath = (0, utils_1.getCoverPath)(work_id, type);
-    res.sendFile(coverPath, (err) => {
-        if (err) {
-            res.sendFile(path_1.default.join(__dirname, '../static/no-image.jpg'), (err2) => {
-                if (err2) {
-                    next(err2);
-                }
-            });
+    const type = String(req.query.type || 'main');
+    const sendNoImage = () => {
+        res.sendFile(path_1.default.join(__dirname, '../static/no-image.jpg'), (err2) => {
+            if (err2)
+                next(err2);
+        });
+    };
+    const sendCoverWithFallback = (filePath, fallback) => {
+        res.sendFile(filePath, (err) => {
+            if (!err)
+                return;
+            if (res.headersSent)
+                return;
+            fallback();
+        });
+    };
+    const sendLegacyCover = () => {
+        const coverPath = (0, utils_1.getCoverPath)(work_id, type);
+        res.sendFile(coverPath, (err) => {
+            if (!err)
+                return;
+            if (res.headersSent)
+                return;
+            sendNoImage();
+        });
+    };
+    if (type !== 'main') {
+        sendLegacyCover();
+        return;
+    }
+    const customOrigin = (0, utils_1.getCoverPath)(work_id, type, false);
+    const usingCover = (0, utils_1.getCoverPath)(work_id, type, true);
+    if (fs_1.default.existsSync(customOrigin) && fs_1.default.existsSync(usingCover)) {
+        sendLegacyCover();
+        return;
+    }
+    (0, localCover_1.resolveLocalWorkCover)(work_id)
+        .then((localPath) => {
+        if (localPath == null) {
+            sendLegacyCover();
+            return;
         }
-    });
+        sendCoverWithFallback(localPath, sendLegacyCover);
+    })
+        .catch(() => sendLegacyCover());
 });
 router.get('/work/:id', (0, express_validator_1.param)('id').isInt(), (req, res, next) => {
     if (!(0, validate_1.isValidRequest)(req, res))
