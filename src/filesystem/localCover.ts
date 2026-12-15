@@ -45,9 +45,19 @@ const CLEAN_VERSION_TOKENS = [
   'logo_off', 'logo-off', 'logo off', 'ロゴなし', 'ロゴ無し',
 ];
 const MARKED_VERSION_TOKENS = ['有logo', '有标志', '有標志', 'ロゴあり', 'ロゴ付き'];
+const ILLUST_FILENAME_TOKENS = [
+  '插图', '插圖', '插画', '插畫', '主视觉', '主視覺', 'キービジュアル',
+  'keyvisual', 'key_visual', 'イラスト', 'illustration',
+];
+const EXCLUDE_FOLDER_TOKENS = [
+  '差分', '带台词', '帶台詞', '台词', '台詞', '手机壁纸', '手機壁紙',
+  '壁纸', '壁紙', 'sample', 'サンプル', '角色', 'キャラ', '立ち絵', '立绘',
+  'sns',
+];
 const EXCLUDE_FILENAME_TOKENS = [
-  '差分', 'sample', 'サンプル', '壁纸', '壁紙', '图标', 'アイコン', 'sns',
-  '曲目', 'tracklist', '列表', '角色', 'キャラ', '立ち絵', '立绘',
+  '差分', 'sample', 'サンプル', '壁纸', '壁紙', '手机壁纸', '手機壁紙',
+  '图标', '图标', 'アイコン', 'sns', '曲目', 'tracklist', '列表',
+  '角色', 'キャラ', '立ち絵', '立绘', '带台词', '帶台詞', '台词', '台詞',
   'thumbnail', 'thumb', 'preview', 'サムネイル', 'サムネ',
 ];
 const STRONG_FOLDER_TOKENS = [
@@ -62,6 +72,7 @@ interface ImageDimensions {
 }
 
 interface CoverCandidate {
+  tier: number;
   filePath: string;
   mtimeMs: number;
   size: number;
@@ -252,6 +263,16 @@ function folderScoreForPath(workDir: string, filePath: string): { score: number;
   return { score, strongFolder };
 }
 
+function pathHasExcludedFolder(workDir: string, filePath: string): boolean {
+  const relDir = path.relative(workDir, path.dirname(filePath));
+  if (!relDir || relDir === '.') return false;
+  const segments = relDir.split(path.sep);
+  return segments.some((segment) => {
+    const s = lower(segment);
+    return EXCLUDE_FOLDER_TOKENS.some((k) => s.includes(lower(k)));
+  });
+}
+
 function scoreCandidate(
   workDir: string,
   filePath: string,
@@ -259,6 +280,7 @@ function scoreCandidate(
   size: number,
   mtimeMs: number,
 ): CoverCandidate | null {
+  if (pathHasExcludedFolder(workDir, filePath)) return null;
   const base = lower(path.basename(filePath));
   const ext = path.extname(base);
   const extensionRank = IMAGE_EXTENSIONS[ext];
@@ -278,11 +300,15 @@ function scoreCandidate(
   if (size < MIN_COVER_BYTES) return null;
 
   const filenameCover = containsAnyToken(base, COVER_FILENAME_TOKENS, true);
+  const filenameIllust = containsAnyToken(base, ILLUST_FILENAME_TOKENS, true);
   const folderInfo = folderScoreForPath(workDir, filePath);
-  if (!filenameCover && !folderInfo.strongFolder) return null;
+  const coverTier = filenameCover || folderInfo.strongFolder;
+  const illustTier = !coverTier && filenameIllust;
+  if (!coverTier && !illustTier) return null;
 
   let keywordScore = 0;
-  if (filenameCover) keywordScore += 100;
+  if (coverTier) keywordScore += 100;
+  else keywordScore += 40;
   keywordScore += folderInfo.score;
   if (containsAnyToken(base, HIGHRES_TOKENS, true)) keywordScore += 20;
   if (containsAnyToken(base, CLEAN_VERSION_TOKENS, true) || /(^|[._-])off([._-]|$)/.test(base)) {
@@ -307,6 +333,7 @@ function scoreCandidate(
   }
 
   return {
+    tier: coverTier ? 2 : 1,
     filePath,
     mtimeMs,
     size,
@@ -321,6 +348,7 @@ function scoreCandidate(
 }
 
 function compareCandidates(a: CoverCandidate, b: CoverCandidate): number {
+  if (a.tier !== b.tier) return b.tier - a.tier;
   if (a.keywordScore !== b.keywordScore) return b.keywordScore - a.keywordScore;
   if (a.extensionRank !== b.extensionRank) return b.extensionRank - a.extensionRank;
   if (a.aspectScore !== b.aspectScore) return b.aspectScore - a.aspectScore;
