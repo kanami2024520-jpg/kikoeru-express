@@ -8,3 +8,7 @@
 # 允许 dist 目录（构建产物）
 !dist/
 !dist/**
+
+# 允许 docker/patch（随机排序补丁产物）
+!docker/
+!docker/**
