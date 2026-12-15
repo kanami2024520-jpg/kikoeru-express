@@ -11,6 +11,7 @@ import {
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
+import { randomPageIds } from './randomOrder';
 import { scrapeWorkMemoLight, tracksMissingDuration, fixGBKShiftJISEncodingBug, getTrackList, toTree, parseWorkMemo, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk, consumeWorkScanNeeded, syncWorkTracks, migrateDurationsFromMemo, rowsMissingDuration } from '../filesystem/utils';
 import { enqueueWorkScan } from '../filesystem/workScanQueue';
 import { fetchCoverForWork } from '../filesystem/scannerModules';
@@ -163,8 +164,17 @@ router.get('/works',
       let works = null;
 
       if (order === 'random') {
-        // 随机排序+分页 hack
-        works = await query().offset(offset).limit(PAGE_SIZE).orderByRaw('id % ?', [shuffleSeed]);
+        // 真随机：对筛选后的 id 列表做带 seed 的 Fisher-Yates 洗牌，再按 id 取
+        // 完整行并保持洗牌顺序。分页在洗牌结果上稳定切片。
+        const ids = await randomPageIds({
+          baseQuery: query,
+          seed: shuffleSeed,
+          offset,
+          limit: PAGE_SIZE,
+          scope: `works|${username}|${lyric}|${nsfw}`,
+        });
+        works = ids.length ? await query().whereIn('id', ids) : [];
+        works = orderRowsByIds(works, ids);
       } else if (order === 'betterRandom') {
         // 随心听专用，不支持分页
         works = await query().limit(1).orderByRaw('random()');
@@ -244,7 +254,15 @@ router.get('/search', async (req: express.Request & { user?: { name: string, gro
     let works = null;
 
     if (order === 'random') {
-      works = await query().offset(offset).limit(PAGE_SIZE).orderByRaw('id % ?', [shuffleSeed]);
+      const ids = await randomPageIds({
+        baseQuery: query,
+        seed: shuffleSeed,
+        offset,
+        limit: PAGE_SIZE,
+        scope: `search|${username}|${isAdvance ? 'adv' : 'kw'}|${keyword}|${lyric}|${nsfw}`,
+      });
+      works = ids.length ? await query().whereIn('id', ids) : [];
+      works = orderRowsByIds(works, ids);
     } else {
       works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
         .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
@@ -301,7 +319,15 @@ router.get('/:field(circle|tag|va)s/:id/works',
       let works = null;
 
       if (order === 'random') {
-        works = await query().offset(offset).limit(PAGE_SIZE).orderByRaw('id % ?', [shuffleSeed]);
+        const ids = await randomPageIds({
+          baseQuery: query,
+          seed: shuffleSeed,
+          offset,
+          limit: PAGE_SIZE,
+          scope: `${field}|${username}|${req.params.id}|${lyric}|${nsfw}`,
+        });
+        works = ids.length ? await query().whereIn('id', ids) : [];
+        works = orderRowsByIds(works, ids);
       } else {
         works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
         .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
@@ -695,5 +721,11 @@ router.get('/work/:id/trackinfo',
     }
   }
 );
+
+// 将按 id 列表查询出的行，按 [ids] 的顺序重排（随机排序用）。
+function orderRowsByIds(rows: any[], ids: number[]): any[] {
+  const byId = new Map<number, any>(rows.map((row) => [Number(row.id), row]));
+  return ids.map((id) => byId.get(Number(id))).filter(Boolean);
+}
 
 export default router;
