@@ -12,3 +12,7 @@
 # 允许 docker/patch（随机排序补丁产物）
 !docker/
 !docker/**
+
+# 允许 dist-src（最新 alpha 后端编译产物）
+!dist-src/
+!dist-src/**
